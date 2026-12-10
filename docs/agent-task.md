@@ -28,6 +28,22 @@
   (2,6) tree in 12 s.
 - Checks: package tests, `explorer_check.wl`, `explorer_fe_check.wl`.
 
+## Jobs start shallowest first (2026-12-09, Ryzen, 16 kernels)
+
+- `enumerationRunOrder`: parallel runs start the jobs with the fewest vertex
+  slots filled first (largest subtrees), ties in DFS order; results are put
+  back in DFS order, so the output is unchanged (same hashes at (3,4),
+  (4,4), (3,5) McKay, (2,6), (3,5) Cheap, (3,4) BLISS).
+- Why: per-job times (McKay, 32 jobs per kernel) showed the big jobs spread
+  through the DFS list. Simulated on measured times, shallowest first gives
+  the ideal (work / 16): (3,5) 75 -> 62 s, (4,4) 15.3 -> 12.7 s. 128 jobs per
+  kernel also helps ((3,5) 64 s) but costs a 3x longer cut, so the default
+  stays 32.
+- Measured: (4,5) McKay 53.5 -> 41.8 min, identical to `p4q5_truth.wxf`;
+  (3,5) McKay 69.7 -> 63.5 s; (4,4) 14.0 -> 13.0 s; (3,5) Cheap 13.8 -> 11.7 s;
+  (2,6) Cheap 5.3 -> 4.4 s.
+- Checks: `run_tests.wl` ALL PASS, `explorer_check.wl` ALL PASS.
+
 ## (4,5) in parallel (2026-11-27, Ryzen, 16 kernels, main @ ff31ad6)
 
 - `EnumerateUnlabeledPureComplexes[4, 5]` (McKay): 53.5 min (3211 s), against

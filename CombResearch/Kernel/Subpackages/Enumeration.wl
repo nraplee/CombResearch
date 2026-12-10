@@ -155,8 +155,9 @@ enumerationDFS[children_, emit_, args : {p_, q_, facetSubsets_}][state_List] :=
    about $enumerationJobsPerKernel jobs per kernel: while there are fewer, the
    states with the largest (vertex slots left) * Log[1 + children], an estimate
    of the subtree, are replaced by their children. The children a state was
-   weighed with are the job's states, so nothing is computed twice. Jobs stay
-   in DFS order, so the merged result is the same for every cut. *)
+   weighed with are the job's states, so nothing is computed twice. Jobs are
+   listed, and their results merged, in DFS order, so the merged result is
+   the same for every cut (enumerationRunOrder only changes when they run). *)
 $enumerationJobsPerKernel = 32;
 
 (* Where the cut is computed. lexChildren costs about 30 us a state, so the
@@ -261,24 +262,37 @@ enumerationMap[worker_, _, starts_List, args_List, False, progress_] := Module[
         progress[enumerationProgressRow[n, Values[rows]]]]] &,
     starts]];
 
-enumerationMap[worker_, children_, starts_List, args_List, True, None] :=
-  ParallelMap[worker[#, Sequence @@ args] &, enumerationJobs[children, starts, args],
-    Method -> "FinestGrained", DistributedContexts -> Automatic];
+(* The order in which parallel runs start the jobs: shallowest first (fewest
+   vertex slots filled, so the largest subtrees), ties in DFS order. In DFS
+   order the big jobs are spread through the list, and the last ones ran on
+   their own: (4,5) spent its last 13 of 54 min on 6 of 530 jobs. With
+   measured job times, shallowest first gives the ideal (work / kernels):
+   (3,5) McKay 62 s instead of 75 s, (4,4) 12.7 s instead of 15.3 s.
+   Results are put back in DFS order. *)
+enumerationRunOrder[jobs_List] := Ordering[
+  MapIndexed[{Min[Total[Length /@ #] & /@ #1], First[#2]} &, jobs]];
+
+enumerationMap[worker_, children_, starts_List, args_List, True, None] := Module[
+  {jobs = enumerationJobs[children, starts, args], order},
+  order = enumerationRunOrder[jobs];
+  ParallelMap[worker[#, Sequence @@ args] &, jobs[[order]],
+    Method -> "FinestGrained", DistributedContexts -> Automatic][[Ordering[order]]]];
 
 enumerationMap[worker_, children_, starts_List, args_List, True, progress_] := Module[
-  {dir = CreateDirectory[], jobs, n, rows = <||>, tick, task, result},
+  {dir = CreateDirectory[], jobs, n, order, rows = <||>, tick, task, result},
   tick[] := (
     rows = Join[rows, enumerationReadReports[dir]];
     If[rows =!= <||>, progress[enumerationProgressRow[n, Values[rows]]]]);
   WithCleanup[
     jobs = enumerationJobs[children, starts, args];
     n = Length[jobs];
+    order = enumerationRunOrder[jobs];
     DistributeDefinitions[enumerationReported, enumerationFileReport];
     task = SessionSubmit[ScheduledTask[tick[], Quantity[0.5, "Seconds"]]];
     result = With[{dir = dir},
       ParallelMap[enumerationReported[worker, #, args, enumerationFileReport[dir]] &,
-        MapIndexed[{#1, First[#2]} &, jobs],
-        Method -> "FinestGrained", DistributedContexts -> Automatic]];
+        MapIndexed[{#1, First[#2]} &, jobs][[order]],
+        Method -> "FinestGrained", DistributedContexts -> Automatic]][[Ordering[order]]];
     TaskRemove[task];
     (* the files may miss the last half second: end with the exact numbers *)
     progress[enumerationProgressRow[n, {#["count"], Length[#["map"]], 1} & /@ result]];
